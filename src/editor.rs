@@ -1,4 +1,4 @@
-use crate::synth::SampleData;
+use crate::synth::{SampleData, VoicePool};
 use crate::SampleSynthParams;
 use nih_plug::prelude::*;
 use nih_plug_egui::egui::{self};
@@ -135,7 +135,6 @@ pub fn build_ui(
                         .strong(),
                 );
                 let mut master_val = params.master_volume.unmodulated_plain_value();
-                // if ui.slider(&mut master_val, 0.0..=1.2, "").changed() {
                 if ui
                     .add(egui::Slider::new(&mut master_val, 0.0..=1.2).show_value(false))
                     .changed()
@@ -149,7 +148,6 @@ pub fn build_ui(
 
             ui.separator();
             ui.add_space(10.0);
-
             match *selected {
                 0 => draw_voice_controls(ui, setter, params, 0),
                 1 => draw_voice_controls(ui, setter, params, 1),
@@ -168,6 +166,7 @@ fn draw_voice_controls(
     ui: &mut egui::Ui,
     setter: &ParamSetter,
     params: &Arc<SampleSynthParams>,
+    // voice_pool: &VoicePool,
     voice_idx: usize,
 ) {
     let (
@@ -324,46 +323,46 @@ fn draw_voice_controls(
             &params.v7_grain_direction,
         ),
     };
-
-    // ui.horizontal(|ui| {
-    ui.add_space(12.0);
-    ui.label(
-        egui::RichText::new("MASTER VOL")
-            .size(10.0)
-            .color(palette::TEXT_DIM)
-            .strong(),
-    );
-    ui.add_space(2.0);
-    if ui
-        .add(egui::Slider::new(&mut volume.default_normalized_value(), 0.0..=1.2).show_value(false))
-        .changed()
-    {
-        setter.begin_set_parameter(volume);
-        setter.set_parameter(volume, volume.default_normalized_value());
-        setter.end_set_parameter(volume);
-    }
-    // });
-
-    // ui.horizontal(|ui| {
     ui.add_space(12.0);
     egui::Frame::new()
         .fill(palette::BG_PANEL)
         .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(12, 12))
+        .inner_margin(egui::Margin::symmetric(20, 20))
         .stroke(egui::Stroke::new(1.0, palette::BORDER))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new("SAMPLE REGION")
-                    .size(11.5)
-                    .color(palette::TEXT_DIM)
-                    .strong(),
-            );
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("SAMPLE REGION")
+                        .size(11.5)
+                        .color(palette::TEXT_DIM)
+                        .strong(),
+                );
+                ui.add_space(70.0);
+                ui.label(
+                    egui::RichText::new("FILTER")
+                        .size(11.5)
+                        .color(palette::TEXT_DIM)
+                        .strong(),
+                );
+                ui.add_space(70.0);
+                ui.label(
+                    egui::RichText::new("OUTPUT")
+                        .size(11.5)
+                        .color(palette::TEXT_DIM)
+                        .strong(),
+                );
+            });
+            ui.horizontal(|ui| {
                 simple_knob(ui, setter, start, "Start", palette::ACCENT_GREEN);
                 simple_knob(ui, setter, end, "End", palette::ACCENT_RED);
                 simple_knob(ui, setter, speed, "Speed", palette::ACCENT_BLUE);
+                ui.add_space(12.0);
+                simple_knob(ui, setter, filter_cutoff, "Cutoff", palette::ACCENT_TEAL);
+                simple_knob(ui, setter, filter_q, "Resonance", palette::ACCENT_TEAL);
+                ui.add_space(12.0);
+                simple_knob(ui, setter, volume, "Volume", palette::ACCENT_BLUE);
             });
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let mut loop_val = loop_param.value();
                 if ui.checkbox(&mut loop_val, "Loop").changed() {
@@ -378,63 +377,8 @@ fn draw_voice_controls(
                     setter.set_parameter(hold, hold_val);
                 }
             });
-        });
-    // });
 
-    // ui.horizontal(|ui| {
-    ui.add_space(12.0);
-    egui::Frame::new()
-        .fill(palette::BG_PANEL)
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(12, 12))
-        .stroke(egui::Stroke::new(1.0, palette::BORDER))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new("FILTER")
-                    .size(11.5)
-                    .color(palette::TEXT_DIM)
-                    .strong(),
-            );
-            ui.horizontal(|ui| {
-                simple_knob(ui, setter, filter_cutoff, "Cutoff", palette::ACCENT_TEAL);
-                simple_knob(ui, setter, filter_q, "Resonance", palette::ACCENT_TEAL);
-            });
-        });
-    // });
-
-    // ui.horizontal(|ui| {
-    ui.add_space(12.0);
-    egui::Frame::new()
-        .fill(palette::BG_PANEL)
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(12, 12))
-        .stroke(egui::Stroke::new(1.0, palette::BORDER))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new("OUTPUT")
-                    .size(11.5)
-                    .color(palette::TEXT_DIM)
-                    .strong(),
-            );
-            ui.horizontal(|ui| {
-                simple_knob(ui, setter, grain_size, "Size", palette::ACCENT_AMBER);
-                simple_knob(ui, setter, grain_pitch, "Pitch", palette::ACCENT_AMBER);
-                simple_knob(ui, setter, grain_density, "Density", palette::ACCENT_AMBER);
-            });
-        });
-    // });
-
-    // ui.horizontal(|ui| {
-    ui.add_space(12.0);
-    egui::Frame::new()
-        .fill(palette::BG_PANEL)
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(12, 12))
-        .stroke(egui::Stroke::new(1.0, palette::BORDER))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.add_space(12.0);
             ui.label(
                 egui::RichText::new("GRANULAR SYNTH")
                     .size(11.5)
@@ -445,9 +389,6 @@ fn draw_voice_controls(
                 simple_knob(ui, setter, grain_size, "Size", palette::ACCENT_AMBER);
                 simple_knob(ui, setter, grain_pitch, "Pitch", palette::ACCENT_AMBER);
                 simple_knob(ui, setter, grain_density, "Density", palette::ACCENT_AMBER);
-                // });
-                // ui.horizontal(|ui| {
-                // ui.horizontal(|ui| {
                 simple_knob(ui, setter, grain_spray, "Spray", palette::ACCENT_AMBER);
                 simple_knob(
                     ui,
@@ -466,9 +407,9 @@ fn draw_voice_controls(
                     ui.horizontal(|ui| {
                         for dir_val in 0..=2 {
                             let label = match dir_val {
-                                0 => "→",
-                                1 => "←",
-                                _ => "↔",
+                                0 => "->",
+                                1 => "<-",
+                                _ => "<>",
                             };
                             if ui.button(label).clicked() {
                                 setter.set_parameter(grain_direction, dir_val);
@@ -478,7 +419,7 @@ fn draw_voice_controls(
                 });
             });
         });
-    // });
+    ui.add_space(8.0);
 }
 
 fn simple_knob(
@@ -488,12 +429,10 @@ fn simple_knob(
     label: &str,
     color: egui::Color32,
 ) {
-    // ui.vertical_centered(|ui| {
     ui.vertical(|ui| {
         ui.set_max_width(50.0);
         let normalized = param.unmodulated_normalized_value();
         let size = 42.0;
-        // let size = 50.0;
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click_and_drag());
 

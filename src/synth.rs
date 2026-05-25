@@ -92,6 +92,7 @@ pub struct SingleVoiceParams {
     pub grain_direction: i32,
 }
 
+#[derive(Clone)]
 struct Grain {
     position: f64,
     age: f32,
@@ -132,8 +133,11 @@ impl Grain {
     }
 }
 
+#[derive(Clone)]
 pub struct SingleVoiceState {
     position: f64,
+    pub playhead: f32,
+    pub active: bool,
     playing: bool,
     note_on: bool,
     grains: Vec<Grain>,
@@ -148,6 +152,8 @@ impl SingleVoiceState {
     fn new(sample_rate: f32) -> Self {
         Self {
             position: 0.0,
+            playhead: 0.0,
+            active: false,
             playing: false,
             note_on: false,
             grains: Vec::new(),
@@ -161,6 +167,8 @@ impl SingleVoiceState {
 
     fn reset(&mut self) {
         self.position = 0.0;
+        self.active = false;
+        self.playhead = 0.0;
         self.playing = false;
         self.note_on = false;
         self.grains.clear();
@@ -170,6 +178,7 @@ impl SingleVoiceState {
     }
 }
 
+#[derive(Clone)]
 pub struct VoicePool {
     voices: [SingleVoiceState; 8],
     sample_rate: f32,
@@ -190,6 +199,14 @@ impl VoicePool {
             ],
             sample_rate,
         }
+    }
+
+    pub fn voice_active(&self, idx: usize) -> bool {
+        self.voices[idx].active
+    }
+
+    pub fn voice_playhead(&self, idx: usize) -> f32 {
+        self.voices[idx].playhead
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
@@ -219,12 +236,18 @@ impl VoicePool {
         voice.note_on = true;
         voice.playing = true;
         voice.grains.clear();
-        voice.position = 0.0;
+        voice.active = true;
 
         if let Some(data) = sample_data {
             let len = data.samples.len() as f32;
             let start_sample = (params.start * len).max(0.0);
-            voice.position = start_sample as f64;
+            let end_sample = (params.end * len).max(0.0);
+
+            if params.reverse {
+                voice.position = (end_sample - 1.0).max(start_sample) as f64;
+            } else {
+                voice.position = start_sample as f64;
+            }
             voice.sample_data = Some(data.samples.clone());
         }
     }
@@ -232,6 +255,9 @@ impl VoicePool {
     pub fn release_voice(&mut self, idx: usize) {
         if idx < 8 {
             self.voices[idx].note_on = false;
+            if !self.voices[idx].note_on {
+                self.voices[idx].active = false;
+            }
         }
     }
 
@@ -269,47 +295,14 @@ impl VoicePool {
             output = voice.filter.process(output);
             output *= params.volume;
 
-            if !voice.note_on && !params.hold && !params.loop_mode {
+            if !voice.note_on && !params.hold {
                 voice.playing = false;
+                voice.active = false;
             }
         }
 
         output
     }
-
-    // pub fn process_voice(&mut self, idx: usize, params: &SingleVoiceParams) -> f32 {
-    //     if idx >= 8 {
-    //         return 0.0;
-    //     }
-
-    //     let voice = &mut self.voices[idx];
-    //     voice
-    //         .filter
-    //         .set_params(params.filter_cutoff, params.filter_q);
-
-    //     if !voice.playing && !voice.note_on {
-    //         return 0.0;
-    //     }
-
-    //     let mut output = 0.0f32;
-
-    //     if let Some(ref sample_data) = voice.sample_data {
-    //         if params.grain_density > 0.001 {
-    //             output = self.process_granular(idx, params, sample_data);
-    //         } else {
-    //             output = self.process_sampler(idx, params, sample_data);
-    //         }
-    //     }
-
-    //     output = voice.filter.process(output);
-    //     output *= params.volume;
-
-    //     if !voice.note_on && !params.hold && !params.loop_mode {
-    //         voice.playing = false;
-    //     }
-
-    //     output
-    // }
 
     fn process_sampler(
         &mut self,
@@ -319,35 +312,37 @@ impl VoicePool {
     ) -> f32 {
         let voice = &mut self.voices[idx];
 
-        let len = sample_data.len() as f32;
-        let start_sample = (params.start * len) as f64;
-        let end_sample = (params.end * len) as f64;
+        let len = sample_data.len() as f64;
+        let start_sample = (params.start as f64 * len).floor();
+        let end_sample = (params.end as f64 * len).floor();
+
         let range = end_sample - start_sample;
-
-        if range < 1.0 {
+        if range <= 1.0 {
             return 0.0;
         }
 
-        let speed_factor = if params.reverse {
-            -params.speed
+        let speed = params.speed.max(0.001) as f64;
+        let step = if params.reverse { -speed } else { speed };
+
+        // Check bounds before reading
+        if params.reverse {
+            if voice.position <= start_sample {
+                if params.loop_mode && (voice.note_on || params.hold) {
+                    voice.position = end_sample - 1.0;
+                } else {
+                    voice.playing = params.hold;
+                    return 0.0;
+                }
+            }
         } else {
-            params.speed
-        };
-        voice.position += speed_factor as f64;
-
-        let relative_pos = voice.position - start_sample;
-        if params.loop_mode && range > 0.0 {
-            voice.position = start_sample + (relative_pos % range);
-            if relative_pos < 0.0 {
-                voice.position = end_sample + (relative_pos % range);
+            if voice.position >= end_sample {
+                if params.loop_mode && (voice.note_on || params.hold) {
+                    voice.position = start_sample;
+                } else {
+                    voice.playing = params.hold;
+                    return 0.0;
+                }
             }
-        }
-
-        if voice.position < start_sample || voice.position >= end_sample {
-            if !params.loop_mode && !params.hold {
-                voice.playing = false;
-            }
-            return 0.0;
         }
 
         let idx_pos = voice.position as usize;
@@ -358,7 +353,13 @@ impl VoicePool {
         let frac = (voice.position - idx_pos as f64) as f32;
         let s0 = sample_data[idx_pos];
         let s1 = sample_data[(idx_pos + 1).min(sample_data.len() - 1)];
-        s0 + frac * (s1 - s0)
+
+        let output = s0 + frac * (s1 - s0);
+
+        voice.position += step;
+        voice.playhead = ((voice.position - start_sample) / range).clamp(0.0, 1.0) as f32;
+
+        output
     }
 
     fn process_granular(
@@ -373,16 +374,47 @@ impl VoicePool {
         let start_sample = (params.start * len) as f64;
         let end_sample = (params.end * len) as f64;
 
+        let range = end_sample - start_sample;
+        if range <= 1.0 {
+            return 0.0;
+        }
+
+        let speed = params.speed.max(0.001) as f64;
+        let step = if params.reverse { -speed } else { speed };
+
+        // Check bounds and handle looping
+        if params.reverse {
+            if voice.position <= start_sample {
+                if params.loop_mode && (voice.note_on || params.hold) {
+                    voice.position = end_sample - 1.0;
+                } else {
+                    voice.playing = params.hold;
+                    return 0.0;
+                }
+            }
+        } else {
+            if voice.position >= end_sample {
+                if params.loop_mode && (voice.note_on || params.hold) {
+                    voice.position = start_sample;
+                } else {
+                    voice.playing = params.hold;
+                    return 0.0;
+                }
+            }
+        }
+
+        // Advance playhead
+        voice.position += step;
+        voice.playhead = ((voice.position - start_sample) / range).clamp(0.0, 1.0) as f32;
+
         let grain_interval = (self.sample_rate / (params.grain_density * 100.0 + 1.0)).max(1.0);
         voice.grain_counter += 1.0;
 
         if voice.grain_counter > grain_interval && params.grain_density > 0.0 {
             voice.grain_counter = 0.0;
             let mut rng = rand::thread_rng();
-            let spray_amount = params.grain_spray * ((end_sample - start_sample) as f32) * 0.1;
+            let spray_amount = params.grain_spray * (range as f32) * 0.1;
             let spray = (rng.gen::<f32>() - 0.5) * spray_amount * 2.0;
-            // let spray_amount = params.grain_spray * (end_sample - start_sample) * 0.1;
-            // let spray = (rng.gen::<f32>() - 0.5) * spray_amount as f32 * 2.0;
             let grain_pos = (voice.position + spray as f64)
                 .max(start_sample)
                 .min(end_sample);

@@ -54,12 +54,6 @@ pub fn build_ui(
                         .color(palette::ACCENT_BLUE)
                         .strong(),
                 );
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("▸ VST3 / CLAP")
-                        .size(10.5)
-                        .color(palette::TEXT_DIM),
-                );
             });
             ui.add_space(8.0);
             ui.separator();
@@ -323,103 +317,178 @@ fn draw_voice_controls(
             &params.v7_grain_direction,
         ),
     };
-    ui.add_space(12.0);
-    egui::Frame::new()
-        .fill(palette::BG_PANEL)
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(20, 20))
-        .stroke(egui::Stroke::new(1.0, palette::BORDER))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("SAMPLE REGION")
-                        .size(11.5)
-                        .color(palette::TEXT_DIM)
-                        .strong(),
-                );
-                ui.add_space(70.0);
-                ui.label(
-                    egui::RichText::new("FILTER")
-                        .size(11.5)
-                        .color(palette::TEXT_DIM)
-                        .strong(),
-                );
-                ui.add_space(70.0);
-                ui.label(
-                    egui::RichText::new("OUTPUT")
-                        .size(11.5)
-                        .color(palette::TEXT_DIM)
-                        .strong(),
-                );
-            });
-            ui.horizontal(|ui| {
-                simple_knob(ui, setter, start, "Start", palette::ACCENT_GREEN);
-                simple_knob(ui, setter, end, "End", palette::ACCENT_RED);
-                simple_knob(ui, setter, speed, "Speed", palette::ACCENT_BLUE);
-                ui.add_space(12.0);
-                simple_knob(ui, setter, filter_cutoff, "Cutoff", palette::ACCENT_TEAL);
-                simple_knob(ui, setter, filter_q, "Resonance", palette::ACCENT_TEAL);
-                ui.add_space(12.0);
-                simple_knob(ui, setter, volume, "Volume", palette::ACCENT_BLUE);
-            });
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                let mut loop_val = loop_param.value();
-                if ui.checkbox(&mut loop_val, "Loop").changed() {
-                    setter.set_parameter(loop_param, loop_val);
-                }
-                let mut reverse_val = reverse.value();
-                if ui.checkbox(&mut reverse_val, "Reverse").changed() {
-                    setter.set_parameter(reverse, reverse_val);
-                }
-                let mut hold_val = hold.value();
-                if ui.checkbox(&mut hold_val, "Hold").changed() {
-                    setter.set_parameter(hold, hold_val);
-                }
-            });
+    // let available = ui.available_width();
+    let available_height = ui.available_height();
+    // let ratio = 0.4;
+    // let left_panel_width = available * ratio;
+    let gap = 10.0;
+    let left_margin = 12.0;
+    let right_margin = 12.0;
 
-            ui.add_space(12.0);
-            ui.label(
-                egui::RichText::new("GRANULAR SYNTH")
-                    .size(11.5)
-                    .color(palette::TEXT_DIM)
-                    .strong(),
-            );
-            ui.horizontal(|ui| {
-                simple_knob(ui, setter, grain_size, "Size", palette::ACCENT_AMBER);
-                simple_knob(ui, setter, grain_pitch, "Pitch", palette::ACCENT_AMBER);
-                simple_knob(ui, setter, grain_density, "Density", palette::ACCENT_AMBER);
-                simple_knob(ui, setter, grain_spray, "Spray", palette::ACCENT_AMBER);
-                simple_knob(
-                    ui,
-                    setter,
-                    grain_feedback,
-                    "Feedback",
-                    palette::ACCENT_AMBER,
-                );
-                ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new("Direction")
-                            .size(10.5)
-                            .color(palette::TEXT_DIM),
-                    );
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        for dir_val in 0..=2 {
-                            let label = match dir_val {
-                                0 => "->",
-                                1 => "<-",
-                                _ => "<>",
-                            };
-                            if ui.button(label).clicked() {
-                                setter.set_parameter(grain_direction, dir_val);
+    let available = ui.available_width();
+
+    let usable = available - gap - left_margin - right_margin;
+
+    let left_width = usable * 0.53;
+    let right_width = usable * 0.35;
+    ui.horizontal(|ui| {
+        ui.allocate_ui(egui::vec2(left_width, available_height), |ui| {
+            egui::Frame::new()
+                .fill(palette::BG_PANEL)
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(40, 30))
+                .outer_margin(egui::Margin {
+                    left: 15,
+                    right: 0,
+                    top: 4,
+                    bottom: 14,
+                })
+                .stroke(egui::Stroke::new(1.0, palette::BORDER))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.set_height(ui.available_height());
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("SAMPLE REGION")
+                                    .size(11.5)
+                                    .color(palette::TEXT_DIM)
+                                    .strong(),
+                            );
+                            ui.add_space(90.0);
+                            ui.label(
+                                egui::RichText::new("FILTER")
+                                    .size(11.5)
+                                    .color(palette::TEXT_DIM)
+                                    .strong(),
+                            );
+                            ui.add_space(93.0);
+                            ui.label(
+                                egui::RichText::new("OUTPUT")
+                                    .size(11.5)
+                                    .color(palette::TEXT_DIM)
+                                    .strong(),
+                            );
+                        });
+                        ui.add_space(28.0);
+                        ui.horizontal(|ui| {
+                            simple_knob(ui, setter, start, "Start", palette::ACCENT_GREEN);
+                            simple_knob(ui, setter, end, "End", palette::ACCENT_RED);
+                            simple_knob(ui, setter, speed, "Speed", palette::ACCENT_BLUE);
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.add_space(6.0);
+                            simple_knob(ui, setter, filter_cutoff, "Cutoff", palette::ACCENT_TEAL);
+                            simple_knob(ui, setter, filter_q, "Resonance", palette::ACCENT_TEAL);
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.add_space(6.0);
+                            simple_knob(ui, setter, volume, "Volume", palette::ACCENT_BLUE);
+                        });
+                        ui.add_space(32.0);
+                        ui.horizontal(|ui| {
+                            let mut loop_val = loop_param.value();
+                            if ui.checkbox(&mut loop_val, "Loop").changed() {
+                                setter.set_parameter(loop_param, loop_val);
                             }
-                        }
+                            ui.add_space(8.0);
+                            let mut reverse_val = reverse.value();
+                            if ui.checkbox(&mut reverse_val, "Reverse").changed() {
+                                setter.set_parameter(reverse, reverse_val);
+                            }
+                            ui.add_space(8.0);
+                            let mut hold_val = hold.value();
+                            if ui.checkbox(&mut hold_val, "Hold").changed() {
+                                setter.set_parameter(hold, hold_val);
+                            }
+                        });
                     });
                 });
-            });
         });
-    ui.add_space(8.0);
+        ui.add_space(gap);
+        ui.allocate_ui(egui::vec2(right_width, available_height), |ui| {
+            egui::Frame::new()
+                .fill(palette::BG_PANEL)
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(40, 30))
+                .outer_margin(egui::Margin {
+                    left: 0,
+                    right: 12,
+                    top: 4,
+                    bottom: 14,
+                })
+                .stroke(egui::Stroke::new(1.0, palette::BORDER))
+                .show(ui, |ui| {
+                    // ui.set_width(ui.available_width());
+                    ui.set_width(right_width);
+                    ui.set_height(ui.available_height());
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("GRANULAR SYNTH")
+                                .size(11.5)
+                                .color(palette::TEXT_DIM)
+                                .strong(),
+                        );
+                        ui.add_space(28.0);
+                        ui.horizontal(|ui| {
+                            let knob_count = 5;
+                            let knob_width = 55.0; // whatever your knob occupies
+
+                            let total_knob_width = knob_width * knob_count as f32;
+                            let remaining = (ui.available_width() - total_knob_width).max(0.0);
+
+                            let gap = remaining / (knob_count - 1) as f32;
+
+                            simple_knob(ui, setter, grain_size, "Size", palette::ACCENT_AMBER);
+                            ui.add_space(gap);
+                            simple_knob(ui, setter, grain_pitch, "Pitch", palette::ACCENT_AMBER);
+                            ui.add_space(gap);
+                            simple_knob(
+                                ui,
+                                setter,
+                                grain_density,
+                                "Density",
+                                palette::ACCENT_AMBER,
+                            );
+                            ui.add_space(gap);
+                            simple_knob(ui, setter, grain_spray, "Spray", palette::ACCENT_AMBER);
+                            ui.add_space(gap);
+                            simple_knob(
+                                ui,
+                                setter,
+                                grain_feedback,
+                                "Feedback",
+                                palette::ACCENT_AMBER,
+                            );
+                        });
+                        ui.add_space(28.0);
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("Direction")
+                                    .size(10.5)
+                                    .color(palette::TEXT_DIM),
+                            );
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                for dir_val in 0..=2 {
+                                    let label = match dir_val {
+                                        0 => "->",
+                                        1 => "<-",
+                                        _ => "<>",
+                                    };
+                                    if ui.button(label).clicked() {
+                                        setter.set_parameter(grain_direction, dir_val);
+                                    }
+                                    ui.add_space(8.0);
+                                }
+                            });
+                        });
+                    });
+                });
+        });
+
+        // ui.add_space(right_margin);
+    });
 }
 
 fn simple_knob(
@@ -432,7 +501,7 @@ fn simple_knob(
     ui.vertical(|ui| {
         ui.set_max_width(50.0);
         let normalized = param.unmodulated_normalized_value();
-        let size = 42.0;
+        let size = 48.0;
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click_and_drag());
 
@@ -463,7 +532,7 @@ fn simple_knob(
             draw_simple_knob(ui.painter(), rect, normalized, color);
         }
 
-        ui.add_space(1.0);
+        ui.add_space(3.0);
         ui.label(
             egui::RichText::new(label)
                 .size(10.0)

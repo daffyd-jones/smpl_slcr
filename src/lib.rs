@@ -281,7 +281,7 @@ pub struct SampleSynthParams {
 impl Default for SampleSynthParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(1400, 900),
+            editor_state: EguiState::from_size(900, 600),
             selected_voice: Arc::new(parking_lot::Mutex::new(0)),
             master_volume: FloatParam::new(
                 "Master",

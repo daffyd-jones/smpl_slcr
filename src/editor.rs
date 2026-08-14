@@ -179,6 +179,7 @@ fn draw_voice_controls(
         grain_spray,
         grain_feedback,
         grain_direction,
+        grain_mix,
     ) = match voice_idx {
         0 => (
             &params.v0_start,
@@ -196,6 +197,7 @@ fn draw_voice_controls(
             &params.v0_grain_spray,
             &params.v0_grain_feedback,
             &params.v0_grain_direction,
+            &params.v0_grain_mix,
         ),
         1 => (
             &params.v1_start,
@@ -213,6 +215,7 @@ fn draw_voice_controls(
             &params.v1_grain_spray,
             &params.v1_grain_feedback,
             &params.v1_grain_direction,
+            &params.v1_grain_mix,
         ),
         2 => (
             &params.v2_start,
@@ -230,6 +233,7 @@ fn draw_voice_controls(
             &params.v2_grain_spray,
             &params.v2_grain_feedback,
             &params.v2_grain_direction,
+            &params.v2_grain_mix,
         ),
         3 => (
             &params.v3_start,
@@ -247,6 +251,7 @@ fn draw_voice_controls(
             &params.v3_grain_spray,
             &params.v3_grain_feedback,
             &params.v3_grain_direction,
+            &params.v3_grain_mix,
         ),
         4 => (
             &params.v4_start,
@@ -264,6 +269,7 @@ fn draw_voice_controls(
             &params.v4_grain_spray,
             &params.v4_grain_feedback,
             &params.v4_grain_direction,
+            &params.v4_grain_mix,
         ),
         5 => (
             &params.v5_start,
@@ -281,6 +287,7 @@ fn draw_voice_controls(
             &params.v5_grain_spray,
             &params.v5_grain_feedback,
             &params.v5_grain_direction,
+            &params.v5_grain_mix,
         ),
         6 => (
             &params.v6_start,
@@ -298,6 +305,7 @@ fn draw_voice_controls(
             &params.v6_grain_spray,
             &params.v6_grain_feedback,
             &params.v6_grain_direction,
+            &params.v6_grain_mix,
         ),
         _ => (
             &params.v7_start,
@@ -315,6 +323,7 @@ fn draw_voice_controls(
             &params.v7_grain_spray,
             &params.v7_grain_feedback,
             &params.v7_grain_direction,
+            &params.v7_grain_mix,
         ),
     };
     // let available = ui.available_width();
@@ -431,7 +440,7 @@ fn draw_voice_controls(
                         );
                         ui.add_space(28.0);
                         ui.horizontal(|ui| {
-                            let knob_count = 5;
+                            let knob_count = 6;
                             let knob_width = 55.0; // whatever your knob occupies
 
                             let total_knob_width = knob_width * knob_count as f32;
@@ -460,6 +469,8 @@ fn draw_voice_controls(
                                 "Feedback",
                                 palette::ACCENT_AMBER,
                             );
+                            ui.add_space(gap);
+                            simple_knob(ui, setter, grain_mix, "Mix", palette::ACCENT_TEAL);
                         });
                         ui.add_space(28.0);
                         ui.vertical(|ui| {
@@ -620,6 +631,32 @@ fn draw_arc(
     painter.add(egui::Shape::line(points, egui::Stroke::new(width, color)));
 }
 
+#[derive(Clone, Copy)]
+struct WaveformView {
+    zoom: f32,
+    scroll: f32,
+}
+
+impl Default for WaveformView {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            scroll: 0.0,
+        }
+    }
+}
+
+impl WaveformView {
+    /// Visible (start, end) window in normalized 0.0..=1.0 sample space.
+    fn window(&self) -> (f32, f32) {
+        let zoom = self.zoom.max(1.0);
+        let width = (1.0 / zoom).clamp(0.0001, 1.0);
+        let max_start = (1.0 - width).max(0.0);
+        let start = self.scroll.clamp(0.0, max_start);
+        (start, start + width)
+    }
+}
+
 fn draw_waveform_panel(
     ui: &mut egui::Ui,
     sample: Option<&SampleData>,
@@ -628,8 +665,10 @@ fn draw_waveform_panel(
 ) {
     let height = 140.0;
     let available_width = ui.available_width();
-    let (rect, _response) =
-        ui.allocate_exact_size(egui::vec2(available_width, height), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(available_width, height),
+        egui::Sense::click_and_drag(),
+    );
 
     if !ui.is_rect_visible(rect) {
         return;
@@ -661,6 +700,47 @@ fn draw_waveform_panel(
         return;
     }
 
+    // Zoom (scroll wheel, centered on the cursor) + pan (click-drag).
+    // Double-click resets the view. Stored in egui's temp memory so it
+    // persists across frames without needing extra plugin state.
+    let view_id = egui::Id::new("sample_slicer_waveform_view");
+    let mut view = ui
+        .ctx()
+        .memory_mut(|mem| mem.data.get_temp::<WaveformView>(view_id))
+        .unwrap_or_default();
+
+    if let Some(hover_pos) = response.hover_pos() {
+        let scroll_delta = ui.input(|i| i.raw_scroll_delta.y);
+        if scroll_delta.abs() > 0.0 {
+            let (old_start, old_end) = view.window();
+            let old_width = (old_end - old_start).max(0.0001);
+            let cursor_frac = ((hover_pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            let hover_norm = old_start + cursor_frac * old_width;
+
+            let zoom_factor = (1.0 + scroll_delta * 0.0025).clamp(0.5, 2.0);
+            view.zoom = (view.zoom * zoom_factor).clamp(1.0, 50.0);
+
+            let new_width = (1.0 / view.zoom).clamp(0.0001, 1.0);
+            view.scroll = hover_norm - cursor_frac * new_width;
+        }
+    }
+
+    if response.dragged() {
+        let (start, end) = view.window();
+        let width = end - start;
+        view.scroll -= response.drag_delta().x / rect.width().max(1.0) * width;
+    }
+
+    if response.double_clicked() {
+        view = WaveformView::default();
+    }
+
+    ui.ctx()
+        .memory_mut(|mem| mem.data.insert_temp(view_id, view));
+
+    let (view_start, view_end) = view.window();
+    let view_width = (view_end - view_start).max(0.0001);
+
     let (start_norm, end_norm) = get_voice_start_end(params, selected_voice);
 
     let pad = egui::vec2(4.0, 4.0);
@@ -669,14 +749,16 @@ fn draw_waveform_panel(
     let mid_y = inner.center().y;
     let half_h = inner.height() * 0.5;
 
-    let start_x = inner.left() + start_norm * w;
-    let end_x = inner.left() + end_norm * w;
-    let num_px = w as usize;
+    let to_screen_x = |norm: f32| inner.left() + ((norm - view_start) / view_width) * w;
+
+    let start_x = to_screen_x(start_norm);
+    let end_x = to_screen_x(end_norm);
+    let num_px = w.max(1.0) as usize;
 
     let all_points: Vec<egui::Pos2> = (0..num_px)
         .map(|px| {
-            let ratio = px as f32 / num_px as f32;
-            let idx = (ratio * n as f32) as usize;
+            let ratio = view_start + (px as f32 / num_px as f32) * view_width;
+            let idx = (ratio.clamp(0.0, 1.0) * (n - 1) as f32).round() as usize;
             let idx = idx.min(n - 1);
             let amp = samples[idx];
             egui::pos2(inner.left() + px as f32, mid_y - amp * half_h)
@@ -690,8 +772,10 @@ fn draw_waveform_panel(
         ));
     }
 
-    let start_px = (start_norm * num_px as f32) as usize;
-    let end_px = (end_norm * num_px as f32).ceil() as usize;
+    let region_start_frac = ((start_norm - view_start) / view_width).clamp(0.0, 1.0);
+    let region_end_frac = ((end_norm - view_start) / view_width).clamp(0.0, 1.0);
+    let start_px = (region_start_frac * num_px as f32) as usize;
+    let end_px = (region_end_frac * num_px as f32).ceil() as usize;
     let end_px = end_px.min(all_points.len());
     if start_px < end_px && end_px <= all_points.len() {
         painter.add(egui::Shape::line(
@@ -703,55 +787,61 @@ fn draw_waveform_panel(
     let dim = egui::Color32::from_rgba_premultiplied(0, 0, 0, 110);
     if start_x > inner.left() + 1.0 {
         painter.rect_filled(
-            egui::Rect::from_min_max(inner.min, egui::pos2(start_x, inner.max.y)),
+            egui::Rect::from_min_max(
+                inner.min,
+                egui::pos2(start_x.min(inner.right()), inner.max.y),
+            ),
             0.0,
             dim,
         );
     }
     if end_x < inner.right() - 1.0 {
         painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(end_x, inner.min.y), inner.max),
+            egui::Rect::from_min_max(egui::pos2(end_x.max(inner.left()), inner.min.y), inner.max),
             0.0,
             dim,
         );
     }
 
-    painter.line_segment(
-        [
-            egui::pos2(start_x, inner.top()),
-            egui::pos2(start_x, inner.bottom()),
-        ],
-        egui::Stroke::new(2.0, palette::ACCENT_GREEN),
-    );
+    if start_x >= inner.left() - 1.0 && start_x <= inner.right() + 1.0 {
+        painter.line_segment(
+            [
+                egui::pos2(start_x, inner.top()),
+                egui::pos2(start_x, inner.bottom()),
+            ],
+            egui::Stroke::new(2.0, palette::ACCENT_GREEN),
+        );
+        let ts = 6.0f32;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(start_x, inner.top() + 2.0),
+                egui::pos2(start_x + ts, inner.top() + ts / 1.5),
+                egui::pos2(start_x, inner.top() + ts * 1.3),
+            ],
+            palette::ACCENT_GREEN,
+            egui::Stroke::NONE,
+        ));
+    }
 
-    let ts = 6.0f32;
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(start_x, inner.top() + 2.0),
-            egui::pos2(start_x + ts, inner.top() + ts / 1.5),
-            egui::pos2(start_x, inner.top() + ts * 1.3),
-        ],
-        palette::ACCENT_GREEN,
-        egui::Stroke::NONE,
-    ));
-
-    painter.line_segment(
-        [
-            egui::pos2(end_x, inner.top()),
-            egui::pos2(end_x, inner.bottom()),
-        ],
-        egui::Stroke::new(2.0, palette::ACCENT_RED),
-    );
-
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(end_x, inner.top() + 2.0),
-            egui::pos2(end_x - ts, inner.top() + ts / 1.5),
-            egui::pos2(end_x, inner.top() + ts * 1.3),
-        ],
-        palette::ACCENT_RED,
-        egui::Stroke::NONE,
-    ));
+    if end_x >= inner.left() - 1.0 && end_x <= inner.right() + 1.0 {
+        painter.line_segment(
+            [
+                egui::pos2(end_x, inner.top()),
+                egui::pos2(end_x, inner.bottom()),
+            ],
+            egui::Stroke::new(2.0, palette::ACCENT_RED),
+        );
+        let ts = 6.0f32;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(end_x, inner.top() + 2.0),
+                egui::pos2(end_x - ts, inner.top() + ts / 1.5),
+                egui::pos2(end_x, inner.top() + ts * 1.3),
+            ],
+            palette::ACCENT_RED,
+            egui::Stroke::NONE,
+        ));
+    }
 
     let label = format!("{}  |  {} samples @ {} Hz", data.name, n, data.sample_rate);
     painter.text(
@@ -761,7 +851,166 @@ fn draw_waveform_panel(
         egui::FontId::proportional(10.0),
         palette::TEXT_DIM,
     );
+
+    let hint = if view.zoom > 1.01 {
+        format!(
+            "{:.1}x  ·  scroll to zoom  ·  drag to pan  ·  double-click to reset",
+            view.zoom
+        )
+    } else {
+        "scroll to zoom".to_string()
+    };
+    painter.text(
+        inner.max - egui::vec2(8.0, 6.0),
+        egui::Align2::RIGHT_BOTTOM,
+        hint,
+        egui::FontId::proportional(9.0),
+        palette::TEXT_DIM,
+    );
 }
+
+// fn draw_waveform_panel(
+//     ui: &mut egui::Ui,
+//     sample: Option<&SampleData>,
+//     params: &Arc<SampleSynthParams>,
+//     selected_voice: usize,
+// ) {
+//     let height = 140.0;
+//     let available_width = ui.available_width();
+//     let (rect, _response) =
+//         ui.allocate_exact_size(egui::vec2(available_width, height), egui::Sense::hover());
+
+//     if !ui.is_rect_visible(rect) {
+//         return;
+//     }
+
+//     let painter = ui.painter_at(rect);
+//     painter.rect_filled(rect, 6.0, palette::BG_DARK);
+//     painter.rect_stroke(
+//         rect,
+//         6.0,
+//         egui::Stroke::new(1.0, palette::BORDER),
+//         egui::StrokeKind::Outside,
+//     );
+
+//     let Some(data) = sample else {
+//         painter.text(
+//             rect.center(),
+//             egui::Align2::CENTER_CENTER,
+//             "No sample loaded",
+//             egui::FontId::proportional(14.0),
+//             palette::TEXT_DIM,
+//         );
+//         return;
+//     };
+
+//     let samples = &data.samples;
+//     let n = samples.len();
+//     if n == 0 {
+//         return;
+//     }
+
+//     let (start_norm, end_norm) = get_voice_start_end(params, selected_voice);
+
+//     let pad = egui::vec2(4.0, 4.0);
+//     let inner = egui::Rect::from_min_max(rect.min + pad, rect.max - pad);
+//     let w = inner.width();
+//     let mid_y = inner.center().y;
+//     let half_h = inner.height() * 0.5;
+
+//     let start_x = inner.left() + start_norm * w;
+//     let end_x = inner.left() + end_norm * w;
+//     let num_px = w as usize;
+
+//     let all_points: Vec<egui::Pos2> = (0..num_px)
+//         .map(|px| {
+//             let ratio = px as f32 / num_px as f32;
+//             let idx = (ratio * n as f32) as usize;
+//             let idx = idx.min(n - 1);
+//             let amp = samples[idx];
+//             egui::pos2(inner.left() + px as f32, mid_y - amp * half_h)
+//         })
+//         .collect();
+
+//     if all_points.len() >= 2 {
+//         painter.add(egui::Shape::line(
+//             all_points.clone(),
+//             egui::Stroke::new(1.0, palette::WAVEFORM_INACTIVE),
+//         ));
+//     }
+
+//     let start_px = (start_norm * num_px as f32) as usize;
+//     let end_px = (end_norm * num_px as f32).ceil() as usize;
+//     let end_px = end_px.min(all_points.len());
+//     if start_px < end_px && end_px <= all_points.len() {
+//         painter.add(egui::Shape::line(
+//             all_points[start_px..end_px].to_vec(),
+//             egui::Stroke::new(1.5, palette::WAVEFORM_ACTIVE),
+//         ));
+//     }
+
+//     let dim = egui::Color32::from_rgba_premultiplied(0, 0, 0, 110);
+//     if start_x > inner.left() + 1.0 {
+//         painter.rect_filled(
+//             egui::Rect::from_min_max(inner.min, egui::pos2(start_x, inner.max.y)),
+//             0.0,
+//             dim,
+//         );
+//     }
+//     if end_x < inner.right() - 1.0 {
+//         painter.rect_filled(
+//             egui::Rect::from_min_max(egui::pos2(end_x, inner.min.y), inner.max),
+//             0.0,
+//             dim,
+//         );
+//     }
+
+//     painter.line_segment(
+//         [
+//             egui::pos2(start_x, inner.top()),
+//             egui::pos2(start_x, inner.bottom()),
+//         ],
+//         egui::Stroke::new(2.0, palette::ACCENT_GREEN),
+//     );
+
+//     let ts = 6.0f32;
+//     painter.add(egui::Shape::convex_polygon(
+//         vec![
+//             egui::pos2(start_x, inner.top() + 2.0),
+//             egui::pos2(start_x + ts, inner.top() + ts / 1.5),
+//             egui::pos2(start_x, inner.top() + ts * 1.3),
+//         ],
+//         palette::ACCENT_GREEN,
+//         egui::Stroke::NONE,
+//     ));
+
+//     painter.line_segment(
+//         [
+//             egui::pos2(end_x, inner.top()),
+//             egui::pos2(end_x, inner.bottom()),
+//         ],
+//         egui::Stroke::new(2.0, palette::ACCENT_RED),
+//     );
+
+//     painter.add(egui::Shape::convex_polygon(
+//         vec![
+//             egui::pos2(end_x, inner.top() + 2.0),
+//             egui::pos2(end_x - ts, inner.top() + ts / 1.5),
+//             egui::pos2(end_x, inner.top() + ts * 1.3),
+//         ],
+//         palette::ACCENT_RED,
+//         egui::Stroke::NONE,
+//     ));
+
+//     let label = format!("{}  |  {} samples @ {} Hz", data.name, n, data.sample_rate);
+//     painter.text(
+//         inner.min + egui::vec2(8.0, 6.0),
+//         egui::Align2::LEFT_TOP,
+//         &label,
+//         egui::FontId::proportional(10.0),
+//         palette::TEXT_DIM,
+//     );
+// }
 
 fn get_voice_start_end(params: &Arc<SampleSynthParams>, voice_idx: usize) -> (f32, f32) {
     match voice_idx {

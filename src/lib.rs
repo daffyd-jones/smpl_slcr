@@ -18,6 +18,9 @@ pub struct SampleSynthParams {
     #[persist = "selected-voice"]
     pub selected_voice: Arc<parking_lot::Mutex<usize>>,
 
+    #[persist = "sample-path"]
+    pub sample_path: Arc<parking_lot::Mutex<Option<String>>>,
+
     #[id = "master_volume"]
     pub master_volume: FloatParam,
 
@@ -52,6 +55,8 @@ pub struct SampleSynthParams {
     pub v0_grain_feedback: FloatParam,
     #[id = "v0_grain_direction"]
     pub v0_grain_direction: IntParam,
+    #[id = "v0_grain_mix"]
+    pub v0_grain_mix: FloatParam,
 
     // Voice 1
     #[id = "v1_start"]
@@ -84,6 +89,8 @@ pub struct SampleSynthParams {
     pub v1_grain_feedback: FloatParam,
     #[id = "v1_grain_direction"]
     pub v1_grain_direction: IntParam,
+    #[id = "v1_grain_mix"]
+    pub v1_grain_mix: FloatParam,
 
     // Voice 2
     #[id = "v2_start"]
@@ -116,6 +123,8 @@ pub struct SampleSynthParams {
     pub v2_grain_feedback: FloatParam,
     #[id = "v2_grain_direction"]
     pub v2_grain_direction: IntParam,
+    #[id = "v2_grain_mix"]
+    pub v2_grain_mix: FloatParam,
 
     // Voice 3
     #[id = "v3_start"]
@@ -148,6 +157,8 @@ pub struct SampleSynthParams {
     pub v3_grain_feedback: FloatParam,
     #[id = "v3_grain_direction"]
     pub v3_grain_direction: IntParam,
+    #[id = "v3_grain_mix"]
+    pub v3_grain_mix: FloatParam,
 
     // Voice 4
     #[id = "v4_start"]
@@ -180,6 +191,8 @@ pub struct SampleSynthParams {
     pub v4_grain_feedback: FloatParam,
     #[id = "v4_grain_direction"]
     pub v4_grain_direction: IntParam,
+    #[id = "v4_grain_mix"]
+    pub v4_grain_mix: FloatParam,
 
     // Voice 5
     #[id = "v5_start"]
@@ -212,6 +225,8 @@ pub struct SampleSynthParams {
     pub v5_grain_feedback: FloatParam,
     #[id = "v5_grain_direction"]
     pub v5_grain_direction: IntParam,
+    #[id = "v5_grain_mix"]
+    pub v5_grain_mix: FloatParam,
 
     // Voice 6
     #[id = "v6_start"]
@@ -244,6 +259,8 @@ pub struct SampleSynthParams {
     pub v6_grain_feedback: FloatParam,
     #[id = "v6_grain_direction"]
     pub v6_grain_direction: IntParam,
+    #[id = "v6_grain_mix"]
+    pub v6_grain_mix: FloatParam,
 
     // Voice 7
     #[id = "v7_start"]
@@ -276,6 +293,8 @@ pub struct SampleSynthParams {
     pub v7_grain_feedback: FloatParam,
     #[id = "v7_grain_direction"]
     pub v7_grain_direction: IntParam,
+    #[id = "v7_grain_mix"]
+    pub v7_grain_mix: FloatParam,
 }
 
 impl Default for SampleSynthParams {
@@ -283,6 +302,7 @@ impl Default for SampleSynthParams {
         Self {
             editor_state: EguiState::from_size(900, 600),
             selected_voice: Arc::new(parking_lot::Mutex::new(0)),
+            sample_path: Arc::new(parking_lot::Mutex::new(None)),
             master_volume: FloatParam::new(
                 "Master",
                 0.8,
@@ -369,6 +389,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v0_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v0_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
 
             v1_start: FloatParam::new("Start", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(1)),
@@ -449,6 +475,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v1_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v1_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
 
             v2_start: FloatParam::new("Start", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(1)),
@@ -529,6 +561,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v2_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v2_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
 
             v3_start: FloatParam::new("Start", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(1)),
@@ -609,6 +647,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v3_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v3_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
 
             v4_start: FloatParam::new("Start", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(1)),
@@ -689,6 +733,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v4_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v4_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
 
             v5_start: FloatParam::new("Start", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(1)),
@@ -769,6 +819,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v5_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v5_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
 
             v6_start: FloatParam::new("Start", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(1)),
@@ -849,6 +905,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v6_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v6_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
 
             v7_start: FloatParam::new("Start", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(1)),
@@ -929,6 +991,12 @@ impl Default for SampleSynthParams {
             )
             .with_value_to_string(formatters::v2s_f32_percentage(1)),
             v7_grain_direction: IntParam::new("Direction", 0, IntRange::Linear { min: 0, max: 2 }),
+            v7_grain_mix: FloatParam::new(
+                "Grain Mix",
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 1.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_percentage(1)),
         }
     }
 }
@@ -992,8 +1060,19 @@ impl Plugin for SampleSlicer {
                         .set_title("Load Sample")
                         .pick_file()
                     {
+                        // match synth::load_sample_from_file(&path) {
+                        //     Ok(data) => {
+                        //         let mut guard = sample_data.write();
+                        //         *guard = Some(data);
+                        //     }
+                        //     Err(e) => {
+                        //         eprintln!("Failed to load sample: {}", e);
+                        //     }
+                        // }
                         match synth::load_sample_from_file(&path) {
                             Ok(data) => {
+                                *params.sample_path.lock() =
+                                    Some(path.to_string_lossy().to_string());
                                 let mut guard = sample_data.write();
                                 *guard = Some(data);
                             }
@@ -1007,6 +1086,16 @@ impl Plugin for SampleSlicer {
         )
     }
 
+    // fn initialize(
+    //     &mut self,
+    //     _audio_io_layout: &AudioIOLayout,
+    //     buffer_config: &BufferConfig,
+    //     _context: &mut impl InitContext<Self>,
+    // ) -> bool {
+    //     self.voice_pool.set_sample_rate(buffer_config.sample_rate);
+    //     true
+    // }
+
     fn initialize(
         &mut self,
         _audio_io_layout: &AudioIOLayout,
@@ -1014,6 +1103,22 @@ impl Plugin for SampleSlicer {
         _context: &mut impl InitContext<Self>,
     ) -> bool {
         self.voice_pool.set_sample_rate(buffer_config.sample_rate);
+
+        // Re-load the sample from its saved path (e.g. after a project/session
+        // reload) if we don't already have audio data resident.
+        if self.sample_data.read().is_none() {
+            if let Some(path) = self.params.sample_path.lock().clone() {
+                match synth::load_sample_from_file(std::path::Path::new(&path)) {
+                    Ok(data) => {
+                        *self.sample_data.write() = Some(data);
+                    }
+                    Err(e) => {
+                        eprintln!("Failed to reload sample from '{}': {}", path, e);
+                    }
+                }
+            }
+        }
+
         true
     }
 
@@ -1099,6 +1204,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v0_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v0_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v0_grain_direction.value(),
+                grain_mix: self.params.v0_grain_mix.smoothed.next(),
             },
             1 => synth::SingleVoiceParams {
                 start: self.params.v1_start.smoothed.next(),
@@ -1116,6 +1222,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v1_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v1_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v1_grain_direction.value(),
+                grain_mix: self.params.v1_grain_mix.smoothed.next(),
             },
             2 => synth::SingleVoiceParams {
                 start: self.params.v2_start.smoothed.next(),
@@ -1133,6 +1240,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v2_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v2_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v2_grain_direction.value(),
+                grain_mix: self.params.v2_grain_mix.smoothed.next(),
             },
             3 => synth::SingleVoiceParams {
                 start: self.params.v3_start.smoothed.next(),
@@ -1150,6 +1258,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v3_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v3_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v3_grain_direction.value(),
+                grain_mix: self.params.v3_grain_mix.smoothed.next(),
             },
             4 => synth::SingleVoiceParams {
                 start: self.params.v4_start.smoothed.next(),
@@ -1167,6 +1276,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v4_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v4_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v4_grain_direction.value(),
+                grain_mix: self.params.v4_grain_mix.smoothed.next(),
             },
             5 => synth::SingleVoiceParams {
                 start: self.params.v5_start.smoothed.next(),
@@ -1184,6 +1294,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v5_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v5_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v5_grain_direction.value(),
+                grain_mix: self.params.v5_grain_mix.smoothed.next(),
             },
             6 => synth::SingleVoiceParams {
                 start: self.params.v6_start.smoothed.next(),
@@ -1201,6 +1312,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v6_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v6_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v6_grain_direction.value(),
+                grain_mix: self.params.v6_grain_mix.smoothed.next(),
             },
             _ => synth::SingleVoiceParams {
                 start: self.params.v7_start.smoothed.next(),
@@ -1218,6 +1330,7 @@ impl SampleSlicer {
                 grain_spray: self.params.v7_grain_spray.smoothed.next(),
                 grain_feedback: self.params.v7_grain_feedback.smoothed.next(),
                 grain_direction: self.params.v7_grain_direction.value(),
+                grain_mix: self.params.v7_grain_mix.smoothed.next(),
             },
         }
     }

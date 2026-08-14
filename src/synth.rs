@@ -90,6 +90,7 @@ pub struct SingleVoiceParams {
     pub grain_spray: f32,
     pub grain_feedback: f32,
     pub grain_direction: i32,
+    pub grain_mix: f32,
 }
 
 #[derive(Clone)]
@@ -97,18 +98,28 @@ struct Grain {
     position: f64,
     age: f32,
     max_age: f32,
-    sample_data: Arc<Vec<f32>>,
+    // sample_data: Arc<Vec<f32>>,
     direction: i32,
 }
 
 impl Grain {
-    fn new(start_pos: f64, grain_size: f32, sample_data: Arc<Vec<f32>>, direction: i32) -> Self {
+    // fn new(start_pos: f64, grain_size: f32, sample_data: Arc<Vec<f32>>, direction: i32) -> Self {
+    //     let max_age = (grain_size / 1000.0).max(0.001);
+    //     Self {
+    //         position: start_pos,
+    //         age: 0.0,
+    //         max_age,
+    //         // sample_data,
+    //         direction,
+    //     }
+    // }
+
+    fn new(start_pos: f64, grain_size: f32, direction: i32) -> Self {
         let max_age = (grain_size / 1000.0).max(0.001);
         Self {
             position: start_pos,
             age: 0.0,
             max_age,
-            sample_data,
             direction,
         }
     }
@@ -118,19 +129,34 @@ impl Grain {
         ((t * std::f32::consts::PI).sin()).max(0.0)
     }
 
-    fn sample_at(&self, pos: f64) -> f32 {
-        let samples = &self.sample_data;
-        let len = samples.len() as f64;
-        if len < 2.0 {
-            return 0.0;
-        }
-        let clamped_pos = pos.max(0.0).min(len - 1.001);
-        let idx = clamped_pos as usize;
-        let frac = (clamped_pos - idx as f64) as f32;
-        let s0 = samples[idx];
-        let s1 = samples[(idx + 1).min(samples.len() - 1)];
-        s0 + frac * (s1 - s0)
+    // fn sample_at(&self, pos: f64) -> f32 {
+    //     let samples = &self.sample_data;
+    //     let len = samples.len() as f64;
+    //     if len < 2.0 {
+    //         return 0.0;
+    //     }
+    //     let clamped_pos = pos.max(0.0).min(len - 1.001);
+    //     let idx = clamped_pos as usize;
+    //     let frac = (clamped_pos - idx as f64) as f32;
+    //     let s0 = samples[idx];
+    //     let s1 = samples[(idx + 1).min(samples.len() - 1)];
+    //     s0 + frac * (s1 - s0)
+    // }
+}
+
+fn ring_sample_at(buffer: &[f32], pos: f64) -> f32 {
+    let len = buffer.len();
+    if len < 2 {
+        return 0.0;
     }
+    let len_f = len as f64;
+    let wrapped = pos.rem_euclid(len_f);
+    let idx = (wrapped as usize).min(len - 1);
+    let frac = (wrapped - idx as f64) as f32;
+    let next = (idx + 1) % len;
+    let s0 = buffer[idx];
+    let s1 = buffer[next];
+    s0 + frac * (s1 - s0)
 }
 
 #[derive(Clone)]
@@ -143,13 +169,14 @@ pub struct SingleVoiceState {
     grains: Vec<Grain>,
     filter: BiquadFilter,
     grain_counter: f32,
-    feedback_buffer: Vec<f32>,
-    feedback_index: usize,
+    grain_buffer: Vec<f32>,
+    grain_write_pos: usize,
     sample_data: Option<Arc<Vec<f32>>>,
 }
 
 impl SingleVoiceState {
     fn new(sample_rate: f32) -> Self {
+        let buf_len = ((sample_rate * 2.0).max(2.0)) as usize;
         Self {
             position: 0.0,
             playhead: 0.0,
@@ -159,8 +186,10 @@ impl SingleVoiceState {
             grains: Vec::new(),
             filter: BiquadFilter::new(20000.0, 0.707, sample_rate),
             grain_counter: 0.0,
-            feedback_buffer: vec![0.0; 88200],
-            feedback_index: 0,
+            grain_buffer: vec![0.0; buf_len],
+            grain_write_pos: 0,
+            // feedback_buffer: vec![0.0; 88200],
+            // feedback_index: 0,
             sample_data: None,
         }
     }
@@ -174,7 +203,10 @@ impl SingleVoiceState {
         self.grains.clear();
         self.filter.reset();
         self.grain_counter = 0.0;
-        self.feedback_index = 0;
+        self.grain_write_pos = 0;
+        self.grain_buffer.iter_mut().for_each(|s| *s = 0.0);
+        // self.grain_counter = 0.0;
+        // self.feedback_index = 0;
     }
 }
 
@@ -211,10 +243,20 @@ impl VoicePool {
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;
+        let buf_len = ((sample_rate * 2.0).max(2.0)) as usize;
         for voice in &mut self.voices {
             voice.filter = BiquadFilter::new(20000.0, 0.707, sample_rate);
+            voice.grain_buffer = vec![0.0; buf_len];
+            voice.grain_write_pos = 0;
         }
     }
+
+    // pub fn set_sample_rate(&mut self, sample_rate: f32) {
+    //     self.sample_rate = sample_rate;
+    //     for voice in &mut self.voices {
+    //         voice.filter = BiquadFilter::new(20000.0, 0.707, sample_rate);
+    //     }
+    // }
 
     pub fn reset(&mut self) {
         for voice in &mut self.voices {
@@ -280,11 +322,14 @@ impl VoicePool {
         let sample_data = self.voices[idx].sample_data.clone();
 
         let mut output = if let Some(sample_data) = sample_data {
-            if params.grain_density > 0.001 {
-                self.process_granular(idx, params, &sample_data)
-            } else {
-                self.process_sampler(idx, params, &sample_data)
-            }
+            // The granular engine is now a post-effect on the already
+            // speed/pitch-shifted sampler output, not a re-read of the raw
+            // sample — so Speed stays intact and Mix controls how much of the
+            // chopped/re-pitched grain texture is blended in.
+            let dry = self.process_sampler(idx, params, &sample_data);
+            let wet = self.process_granular(idx, params, dry);
+            let mix = params.grain_mix.clamp(0.0, 1.0);
+            dry + (wet - dry) * mix
         } else {
             0.0
         };
@@ -303,6 +348,49 @@ impl VoicePool {
 
         output
     }
+
+    // pub fn process_voice(&mut self, idx: usize, params: &SingleVoiceParams) -> f32 {
+    //     if idx >= 8 {
+    //         return 0.0;
+    //     }
+
+    //     {
+    //         let voice = &mut self.voices[idx];
+    //         voice
+    //             .filter
+    //             .set_params(params.filter_cutoff, params.filter_q);
+
+    //         if !voice.playing && !voice.note_on {
+    //             return 0.0;
+    //         }
+    //     }
+
+    //     let sample_data = self.voices[idx].sample_data.clone();
+
+    //     let mut output = if let Some(sample_data) = sample_data {
+    //         if params.grain_density > 0.001 {
+    //             self.process_granular(idx, params, &sample_data)
+    //         } else {
+    //             self.process_sampler(idx, params, &sample_data)
+    //         }
+    //     } else {
+    //         0.0
+    //     };
+
+    //     {
+    //         let voice = &mut self.voices[idx];
+
+    //         output = voice.filter.process(output);
+    //         output *= params.volume;
+
+    //         if !voice.note_on && !params.hold {
+    //             voice.playing = false;
+    //             voice.active = false;
+    //         }
+    //     }
+
+    //     output
+    // }
 
     fn process_sampler(
         &mut self,
@@ -362,50 +450,12 @@ impl VoicePool {
         output
     }
 
-    fn process_granular(
-        &mut self,
-        idx: usize,
-        params: &SingleVoiceParams,
-        sample_data: &Arc<Vec<f32>>,
-    ) -> f32 {
+    fn process_granular(&mut self, idx: usize, params: &SingleVoiceParams, dry_input: f32) -> f32 {
         let voice = &mut self.voices[idx];
-
-        let len = sample_data.len() as f32;
-        let start_sample = (params.start * len) as f64;
-        let end_sample = (params.end * len) as f64;
-
-        let range = end_sample - start_sample;
-        if range <= 1.0 {
+        let buf_len = voice.grain_buffer.len();
+        if buf_len < 2 {
             return 0.0;
         }
-
-        let speed = params.speed.max(0.001) as f64;
-        let step = if params.reverse { -speed } else { speed };
-
-        // Check bounds and handle looping
-        if params.reverse {
-            if voice.position <= start_sample {
-                if params.loop_mode && (voice.note_on || params.hold) {
-                    voice.position = end_sample - 1.0;
-                } else {
-                    voice.playing = params.hold;
-                    return 0.0;
-                }
-            }
-        } else {
-            if voice.position >= end_sample {
-                if params.loop_mode && (voice.note_on || params.hold) {
-                    voice.position = start_sample;
-                } else {
-                    voice.playing = params.hold;
-                    return 0.0;
-                }
-            }
-        }
-
-        // Advance playhead
-        voice.position += step;
-        voice.playhead = ((voice.position - start_sample) / range).clamp(0.0, 1.0) as f32;
 
         let grain_interval = (self.sample_rate / (params.grain_density * 100.0 + 1.0)).max(1.0);
         voice.grain_counter += 1.0;
@@ -413,31 +463,33 @@ impl VoicePool {
         if voice.grain_counter > grain_interval && params.grain_density > 0.0 {
             voice.grain_counter = 0.0;
             let mut rng = rand::thread_rng();
-            let spray_amount = params.grain_spray * (range as f32) * 0.1;
-            let spray = (rng.gen::<f32>() - 0.5) * spray_amount * 2.0;
-            let grain_pos = (voice.position + spray as f64)
-                .max(start_sample)
-                .min(end_sample);
+            let max_spray = params.grain_spray * self.sample_rate * 0.3;
+            let spray = (rng.gen::<f32>() - 0.5) * max_spray * 2.0;
+            // Stay just behind the write head so grains only ever read
+            // already-recorded (i.e. already speed/pitch-shifted) audio.
+            let base_delay = (self.sample_rate * 0.03) as f64;
+            let grain_pos = voice.grain_write_pos as f64 - base_delay - spray as f64;
 
             if voice.grains.len() < 16 {
                 voice.grains.push(Grain::new(
                     grain_pos,
                     params.grain_size,
-                    sample_data.clone(),
                     params.grain_direction,
                 ));
             }
         }
 
-        let mut output = 0.0f32;
         let pitch_shift = 2.0f32.powf(params.grain_pitch / 12.0);
+        let grains = &mut voice.grains;
+        let grain_buffer = &voice.grain_buffer;
+        let mut wet = 0.0f32;
 
-        voice.grains.retain_mut(|grain| {
+        grains.retain_mut(|grain| {
             grain.age += 1.0 / self.sample_rate;
             if grain.age < grain.max_age {
-                let mut grain_output = grain.sample_at(grain.position);
+                let mut grain_output = ring_sample_at(grain_buffer, grain.position);
                 grain_output *= grain.window();
-                output += grain_output * 0.5;
+                wet += grain_output * 0.5;
 
                 match grain.direction {
                     0 => grain.position += pitch_shift as f64,
@@ -456,19 +508,123 @@ impl VoicePool {
             }
         });
 
-        let feedback_amount = params.grain_feedback;
-        if feedback_amount > 0.0 {
-            let fb_delay = ((params.grain_feedback * 0.1) * self.sample_rate) as usize;
-            let fb_idx = (voice.feedback_index + voice.feedback_buffer.len()
-                - fb_delay.min(voice.feedback_buffer.len()))
-                % voice.feedback_buffer.len();
-            output += voice.feedback_buffer[fb_idx] * feedback_amount * 0.5;
-            voice.feedback_buffer[voice.feedback_index] = output;
-            voice.feedback_index = (voice.feedback_index + 1) % voice.feedback_buffer.len();
-        }
+        // Record the dry (speed-shifted) signal for future grains, with a touch
+        // of the wet signal fed back in so `Feedback` produces evolving,
+        // repeating textures instead of one static loop.
+        let write_pos = voice.grain_write_pos;
+        voice.grain_buffer[write_pos] = dry_input + wet * params.grain_feedback;
+        voice.grain_write_pos = (write_pos + 1) % buf_len;
 
-        output
+        wet
     }
+
+    // fn process_granular(
+    //     &mut self,
+    //     idx: usize,
+    //     params: &SingleVoiceParams,
+    //     sample_data: &Arc<Vec<f32>>,
+    // ) -> f32 {
+    //     let voice = &mut self.voices[idx];
+
+    //     let len = sample_data.len() as f32;
+    //     let start_sample = (params.start * len) as f64;
+    //     let end_sample = (params.end * len) as f64;
+
+    //     let range = end_sample - start_sample;
+    //     if range <= 1.0 {
+    //         return 0.0;
+    //     }
+
+    //     let speed = params.speed.max(0.001) as f64;
+    //     let step = if params.reverse { -speed } else { speed };
+
+    //     // Check bounds and handle looping
+    //     if params.reverse {
+    //         if voice.position <= start_sample {
+    //             if params.loop_mode && (voice.note_on || params.hold) {
+    //                 voice.position = end_sample - 1.0;
+    //             } else {
+    //                 voice.playing = params.hold;
+    //                 return 0.0;
+    //             }
+    //         }
+    //     } else {
+    //         if voice.position >= end_sample {
+    //             if params.loop_mode && (voice.note_on || params.hold) {
+    //                 voice.position = start_sample;
+    //             } else {
+    //                 voice.playing = params.hold;
+    //                 return 0.0;
+    //             }
+    //         }
+    //     }
+
+    //     // Advance playhead
+    //     voice.position += step;
+    //     voice.playhead = ((voice.position - start_sample) / range).clamp(0.0, 1.0) as f32;
+
+    //     let grain_interval = (self.sample_rate / (params.grain_density * 100.0 + 1.0)).max(1.0);
+    //     voice.grain_counter += 1.0;
+
+    //     if voice.grain_counter > grain_interval && params.grain_density > 0.0 {
+    //         voice.grain_counter = 0.0;
+    //         let mut rng = rand::thread_rng();
+    //         let spray_amount = params.grain_spray * (range as f32) * 0.1;
+    //         let spray = (rng.gen::<f32>() - 0.5) * spray_amount * 2.0;
+    //         let grain_pos = (voice.position + spray as f64)
+    //             .max(start_sample)
+    //             .min(end_sample);
+
+    //         if voice.grains.len() < 16 {
+    //             voice.grains.push(Grain::new(
+    //                 grain_pos,
+    //                 params.grain_size,
+    //                 sample_data.clone(),
+    //                 params.grain_direction,
+    //             ));
+    //         }
+    //     }
+
+    //     let mut output = 0.0f32;
+    //     let pitch_shift = 2.0f32.powf(params.grain_pitch / 12.0);
+
+    //     voice.grains.retain_mut(|grain| {
+    //         grain.age += 1.0 / self.sample_rate;
+    //         if grain.age < grain.max_age {
+    //             let mut grain_output = grain.sample_at(grain.position);
+    //             grain_output *= grain.window();
+    //             output += grain_output * 0.5;
+
+    //             match grain.direction {
+    //                 0 => grain.position += pitch_shift as f64,
+    //                 1 => grain.position -= pitch_shift as f64,
+    //                 _ => {
+    //                     if grain.age < grain.max_age * 0.5 {
+    //                         grain.position += pitch_shift as f64;
+    //                     } else {
+    //                         grain.position -= pitch_shift as f64;
+    //                     }
+    //                 }
+    //             }
+    //             true
+    //         } else {
+    //             false
+    //         }
+    //     });
+
+    //     let feedback_amount = params.grain_feedback;
+    //     if feedback_amount > 0.0 {
+    //         let fb_delay = ((params.grain_feedback * 0.1) * self.sample_rate) as usize;
+    //         let fb_idx = (voice.feedback_index + voice.feedback_buffer.len()
+    //             - fb_delay.min(voice.feedback_buffer.len()))
+    //             % voice.feedback_buffer.len();
+    //         output += voice.feedback_buffer[fb_idx] * feedback_amount * 0.5;
+    //         voice.feedback_buffer[voice.feedback_index] = output;
+    //         voice.feedback_index = (voice.feedback_index + 1) % voice.feedback_buffer.len();
+    //     }
+
+    //     output
+    // }
 }
 
 pub fn load_sample_from_file(path: &std::path::Path) -> Result<SampleData, String> {

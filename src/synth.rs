@@ -1,11 +1,78 @@
 use rand::Rng;
 use std::sync::Arc;
 
+// #[derive(Clone, Debug)]
+// pub struct SampleData {
+//     pub samples: Arc<Vec<f32>>,
+//     pub sample_rate: u32,
+//     pub name: String,
+// }
+
+/// Number of samples summarised per entry in `SampleData::peaks`.
+pub const PEAK_BLOCK: usize = 64;
+
 #[derive(Clone, Debug)]
 pub struct SampleData {
     pub samples: Arc<Vec<f32>>,
+    /// Precomputed (min, max) per `PEAK_BLOCK` samples, used by the waveform
+    /// display so redrawing doesn't have to scan the whole file every frame.
+    pub peaks: Arc<Vec<(f32, f32)>>,
     pub sample_rate: u32,
     pub name: String,
+}
+
+impl SampleData {
+    pub fn new(samples: Vec<f32>, sample_rate: u32, name: String) -> Self {
+        let peaks: Vec<(f32, f32)> = samples
+            .chunks(PEAK_BLOCK)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(lo, hi), &s| (lo.min(s), hi.max(s)))
+            })
+            .collect();
+
+        Self {
+            samples: Arc::new(samples),
+            peaks: Arc::new(peaks),
+            sample_rate,
+            name,
+        }
+    }
+
+    /// Convert a normalized (0..=1) position into seconds.
+    pub fn norm_to_seconds(&self, norm: f32) -> f32 {
+        if self.sample_rate == 0 {
+            return 0.0;
+        }
+        norm.clamp(0.0, 1.0) * self.samples.len() as f32 / self.sample_rate as f32
+    }
+}
+
+/// Must match the `FloatRange` used for the per-voice `Speed` params.
+pub const SPEED_MIN: f32 = 0.1;
+pub const SPEED_MAX: f32 = 4.0;
+
+pub fn speed_to_semitones(speed: f32) -> f32 {
+    12.0 * speed.max(1.0e-6).log2()
+}
+
+pub fn semitones_to_speed(semitones: f32) -> f32 {
+    2.0f32.powf(semitones / 12.0)
+}
+
+/// Snap a playback speed to the nearest exact semitone re-pitch, staying
+/// inside the speed param's range.
+pub fn quantize_speed(speed: f32) -> f32 {
+    let min_st = speed_to_semitones(SPEED_MIN).ceil();
+    let max_st = speed_to_semitones(SPEED_MAX).floor();
+    let st = speed_to_semitones(speed).round().clamp(min_st, max_st);
+    semitones_to_speed(st).clamp(SPEED_MIN, SPEED_MAX)
+}
+
+/// Snap a semitone offset (e.g. grain pitch) to whole semitones.
+pub fn quantize_semitones(semitones: f32) -> f32 {
+    semitones.round()
 }
 
 #[derive(Clone)]
@@ -98,22 +165,10 @@ struct Grain {
     position: f64,
     age: f32,
     max_age: f32,
-    // sample_data: Arc<Vec<f32>>,
     direction: i32,
 }
 
 impl Grain {
-    // fn new(start_pos: f64, grain_size: f32, sample_data: Arc<Vec<f32>>, direction: i32) -> Self {
-    //     let max_age = (grain_size / 1000.0).max(0.001);
-    //     Self {
-    //         position: start_pos,
-    //         age: 0.0,
-    //         max_age,
-    //         // sample_data,
-    //         direction,
-    //     }
-    // }
-
     fn new(start_pos: f64, grain_size: f32, direction: i32) -> Self {
         let max_age = (grain_size / 1000.0).max(0.001);
         Self {
@@ -128,20 +183,6 @@ impl Grain {
         let t = (self.age / self.max_age).clamp(0.0, 1.0);
         ((t * std::f32::consts::PI).sin()).max(0.0)
     }
-
-    // fn sample_at(&self, pos: f64) -> f32 {
-    //     let samples = &self.sample_data;
-    //     let len = samples.len() as f64;
-    //     if len < 2.0 {
-    //         return 0.0;
-    //     }
-    //     let clamped_pos = pos.max(0.0).min(len - 1.001);
-    //     let idx = clamped_pos as usize;
-    //     let frac = (clamped_pos - idx as f64) as f32;
-    //     let s0 = samples[idx];
-    //     let s1 = samples[(idx + 1).min(samples.len() - 1)];
-    //     s0 + frac * (s1 - s0)
-    // }
 }
 
 fn ring_sample_at(buffer: &[f32], pos: f64) -> f32 {
@@ -159,10 +200,61 @@ fn ring_sample_at(buffer: &[f32], pos: f64) -> f32 {
     s0 + frac * (s1 - s0)
 }
 
+// #[derive(Clone)]
+// pub struct SingleVoiceState {
+//     position: f64,
+//     pub playhead: f32,
+//     pub active: bool,
+//     playing: bool,
+//     note_on: bool,
+//     grains: Vec<Grain>,
+//     filter: BiquadFilter,
+//     grain_counter: f32,
+//     grain_buffer: Vec<f32>,
+//     grain_write_pos: usize,
+//     sample_data: Option<Arc<Vec<f32>>>,
+// }
+
+// impl SingleVoiceState {
+//     fn new(sample_rate: f32) -> Self {
+//         let buf_len = ((sample_rate * 2.0).max(2.0)) as usize;
+//         Self {
+//             position: 0.0,
+//             playhead: 0.0,
+//             active: false,
+//             playing: false,
+//             note_on: false,
+//             grains: Vec::new(),
+//             filter: BiquadFilter::new(20000.0, 0.707, sample_rate),
+//             grain_counter: 0.0,
+//             grain_buffer: vec![0.0; buf_len],
+//             grain_write_pos: 0,
+//             sample_data: None,
+//         }
+//     }
+
+//     fn reset(&mut self) {
+//         self.position = 0.0;
+//         self.active = false;
+//         self.playhead = 0.0;
+//         self.playing = false;
+//         self.note_on = false;
+//         self.grains.clear();
+//         self.filter.reset();
+//         self.grain_counter = 0.0;
+//         self.grain_write_pos = 0;
+//         self.grain_buffer.iter_mut().for_each(|s| *s = 0.0);
+//     }
+// }
+
 #[derive(Clone)]
 pub struct SingleVoiceState {
     position: f64,
+    /// Absolute position in the sample, normalized 0..=1 (NOT relative to the
+    /// start/end region), so the editor can place it directly on the waveform.
     pub playhead: f32,
+    /// Whether the playhead should be shown (voice is actually sounding).
+    pub playhead_visible: bool,
     pub active: bool,
     playing: bool,
     note_on: bool,
@@ -180,6 +272,7 @@ impl SingleVoiceState {
         Self {
             position: 0.0,
             playhead: 0.0,
+            playhead_visible: false,
             active: false,
             playing: false,
             note_on: false,
@@ -188,16 +281,15 @@ impl SingleVoiceState {
             grain_counter: 0.0,
             grain_buffer: vec![0.0; buf_len],
             grain_write_pos: 0,
-            // feedback_buffer: vec![0.0; 88200],
-            // feedback_index: 0,
             sample_data: None,
         }
     }
 
     fn reset(&mut self) {
         self.position = 0.0;
-        self.active = false;
         self.playhead = 0.0;
+        self.playhead_visible = false;
+        self.active = false;
         self.playing = false;
         self.note_on = false;
         self.grains.clear();
@@ -205,8 +297,6 @@ impl SingleVoiceState {
         self.grain_counter = 0.0;
         self.grain_write_pos = 0;
         self.grain_buffer.iter_mut().for_each(|s| *s = 0.0);
-        // self.grain_counter = 0.0;
-        // self.feedback_index = 0;
     }
 }
 
@@ -237,8 +327,19 @@ impl VoicePool {
         self.voices[idx].active
     }
 
-    pub fn voice_playhead(&self, idx: usize) -> f32 {
-        self.voices[idx].playhead
+    // pub fn voice_playhead(&self, idx: usize) -> f32 {
+    //     self.voices[idx].playhead
+    // }
+
+    /// Absolute normalized (0..=1) playhead for the voice, or `None` if the
+    /// voice isn't currently sounding.
+    pub fn voice_playhead(&self, idx: usize) -> Option<f32> {
+        let voice = self.voices.get(idx)?;
+        if voice.playhead_visible {
+            Some(voice.playhead)
+        } else {
+            None
+        }
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
@@ -251,18 +352,41 @@ impl VoicePool {
         }
     }
 
-    // pub fn set_sample_rate(&mut self, sample_rate: f32) {
-    //     self.sample_rate = sample_rate;
-    //     for voice in &mut self.voices {
-    //         voice.filter = BiquadFilter::new(20000.0, 0.707, sample_rate);
-    //     }
-    // }
-
     pub fn reset(&mut self) {
         for voice in &mut self.voices {
             voice.reset();
         }
     }
+
+    // pub fn trigger_voice(
+    //     &mut self,
+    //     idx: usize,
+    //     sample_data: Option<&SampleData>,
+    //     _velocity: f32,
+    //     params: &SingleVoiceParams,
+    // ) {
+    //     if idx >= 8 {
+    //         return;
+    //     }
+    //     let voice = &mut self.voices[idx];
+    //     voice.note_on = true;
+    //     voice.playing = true;
+    //     voice.grains.clear();
+    //     voice.active = true;
+
+    //     if let Some(data) = sample_data {
+    //         let len = data.samples.len() as f32;
+    //         let start_sample = (params.start * len).max(0.0);
+    //         let end_sample = (params.end * len).max(0.0);
+
+    //         if params.reverse {
+    //             voice.position = (end_sample - 1.0).max(start_sample) as f64;
+    //         } else {
+    //             voice.position = start_sample as f64;
+    //         }
+    //         voice.sample_data = Some(data.samples.clone());
+    //     }
+    // }
 
     pub fn trigger_voice(
         &mut self,
@@ -279,17 +403,22 @@ impl VoicePool {
         voice.playing = true;
         voice.grains.clear();
         voice.active = true;
+        voice.playhead_visible = false;
 
         if let Some(data) = sample_data {
             let len = data.samples.len() as f32;
+            if len <= 0.0 {
+                return;
+            }
             let start_sample = (params.start * len).max(0.0);
             let end_sample = (params.end * len).max(0.0);
-
             if params.reverse {
                 voice.position = (end_sample - 1.0).max(start_sample) as f64;
             } else {
                 voice.position = start_sample as f64;
             }
+            voice.playhead = (voice.position as f32 / len).clamp(0.0, 1.0);
+            voice.playhead_visible = true;
             voice.sample_data = Some(data.samples.clone());
         }
     }
@@ -301,52 +430,6 @@ impl VoicePool {
                 self.voices[idx].active = false;
             }
         }
-    }
-
-    pub fn process_voice(&mut self, idx: usize, params: &SingleVoiceParams) -> f32 {
-        if idx >= 8 {
-            return 0.0;
-        }
-
-        {
-            let voice = &mut self.voices[idx];
-            voice
-                .filter
-                .set_params(params.filter_cutoff, params.filter_q);
-
-            if !voice.playing && !voice.note_on {
-                return 0.0;
-            }
-        }
-
-        let sample_data = self.voices[idx].sample_data.clone();
-
-        let mut output = if let Some(sample_data) = sample_data {
-            // The granular engine is now a post-effect on the already
-            // speed/pitch-shifted sampler output, not a re-read of the raw
-            // sample — so Speed stays intact and Mix controls how much of the
-            // chopped/re-pitched grain texture is blended in.
-            let dry = self.process_sampler(idx, params, &sample_data);
-            let wet = self.process_granular(idx, params, dry);
-            let mix = params.grain_mix.clamp(0.0, 1.0);
-            dry + (wet - dry) * mix
-        } else {
-            0.0
-        };
-
-        {
-            let voice = &mut self.voices[idx];
-
-            output = voice.filter.process(output);
-            output *= params.volume;
-
-            if !voice.note_on && !params.hold {
-                voice.playing = false;
-                voice.active = false;
-            }
-        }
-
-        output
     }
 
     // pub fn process_voice(&mut self, idx: usize, params: &SingleVoiceParams) -> f32 {
@@ -368,11 +451,14 @@ impl VoicePool {
     //     let sample_data = self.voices[idx].sample_data.clone();
 
     //     let mut output = if let Some(sample_data) = sample_data {
-    //         if params.grain_density > 0.001 {
-    //             self.process_granular(idx, params, &sample_data)
-    //         } else {
-    //             self.process_sampler(idx, params, &sample_data)
-    //         }
+    //         // The granular engine is now a post-effect on the already
+    //         // speed/pitch-shifted sampler output, not a re-read of the raw
+    //         // sample — so Speed stays intact and Mix controls how much of the
+    //         // chopped/re-pitched grain texture is blended in.
+    //         let dry = self.process_sampler(idx, params, &sample_data);
+    //         let wet = self.process_granular(idx, params, dry);
+    //         let mix = params.grain_mix.clamp(0.0, 1.0);
+    //         dry + (wet - dry) * mix
     //     } else {
     //         0.0
     //     };
@@ -392,6 +478,102 @@ impl VoicePool {
     //     output
     // }
 
+    pub fn process_voice(&mut self, idx: usize, params: &SingleVoiceParams) -> f32 {
+        if idx >= 8 {
+            return 0.0;
+        }
+        {
+            let voice = &mut self.voices[idx];
+            voice
+                .filter
+                .set_params(params.filter_cutoff, params.filter_q);
+            if !voice.playing && !voice.note_on {
+                voice.playhead_visible = false;
+                return 0.0;
+            }
+        }
+        let sample_data = self.voices[idx].sample_data.clone();
+        let mut output = if let Some(sample_data) = sample_data {
+            // The granular engine is a post-effect on the already
+            // speed/pitch-shifted sampler output; Mix blends it in.
+            let dry = self.process_sampler(idx, params, &sample_data);
+            let wet = self.process_granular(idx, params, dry);
+            let mix = params.grain_mix.clamp(0.0, 1.0);
+            dry + (wet - dry) * mix
+        } else {
+            0.0
+        };
+        {
+            let voice = &mut self.voices[idx];
+            output = voice.filter.process(output);
+            output *= params.volume;
+            if !voice.note_on && !params.hold {
+                voice.playing = false;
+                voice.active = false;
+                voice.playhead_visible = false;
+            }
+        }
+        output
+    }
+
+    // fn process_sampler(
+    //     &mut self,
+    //     idx: usize,
+    //     params: &SingleVoiceParams,
+    //     sample_data: &Arc<Vec<f32>>,
+    // ) -> f32 {
+    //     let voice = &mut self.voices[idx];
+
+    //     let len = sample_data.len() as f64;
+    //     let start_sample = (params.start as f64 * len).floor();
+    //     let end_sample = (params.end as f64 * len).floor();
+
+    //     let range = end_sample - start_sample;
+    //     if range <= 1.0 {
+    //         return 0.0;
+    //     }
+
+    //     let speed = params.speed.max(0.001) as f64;
+    //     let step = if params.reverse { -speed } else { speed };
+
+    //     // Check bounds before reading
+    //     if params.reverse {
+    //         if voice.position <= start_sample {
+    //             if params.loop_mode && (voice.note_on || params.hold) {
+    //                 voice.position = end_sample - 1.0;
+    //             } else {
+    //                 voice.playing = params.hold;
+    //                 return 0.0;
+    //             }
+    //         }
+    //     } else {
+    //         if voice.position >= end_sample {
+    //             if params.loop_mode && (voice.note_on || params.hold) {
+    //                 voice.position = start_sample;
+    //             } else {
+    //                 voice.playing = params.hold;
+    //                 return 0.0;
+    //             }
+    //         }
+    //     }
+
+    //     let idx_pos = voice.position as usize;
+    //     if idx_pos + 1 >= sample_data.len() {
+    //         return 0.0;
+    //     }
+
+    //     let frac = (voice.position - idx_pos as f64) as f32;
+    //     let s0 = sample_data[idx_pos];
+    //     let s1 = sample_data[(idx_pos + 1).min(sample_data.len() - 1)];
+
+    //     let output = s0 + frac * (s1 - s0);
+
+    //     voice.position += step;
+    //     voice.playhead = ((voice.position - start_sample) / range).clamp(0.0, 1.0) as f32;
+
+    //     output
+    // }
+
     fn process_sampler(
         &mut self,
         idx: usize,
@@ -399,54 +581,50 @@ impl VoicePool {
         sample_data: &Arc<Vec<f32>>,
     ) -> f32 {
         let voice = &mut self.voices[idx];
-
         let len = sample_data.len() as f64;
         let start_sample = (params.start as f64 * len).floor();
         let end_sample = (params.end as f64 * len).floor();
-
         let range = end_sample - start_sample;
         if range <= 1.0 {
+            voice.playhead_visible = false;
             return 0.0;
         }
-
         let speed = params.speed.max(0.001) as f64;
         let step = if params.reverse { -speed } else { speed };
 
-        // Check bounds before reading
-        if params.reverse {
-            if voice.position <= start_sample {
-                if params.loop_mode && (voice.note_on || params.hold) {
-                    voice.position = end_sample - 1.0;
-                } else {
-                    voice.playing = params.hold;
-                    return 0.0;
-                }
-            }
+        // Region boundary handling.
+        let hit_boundary = if params.reverse {
+            voice.position <= start_sample
         } else {
-            if voice.position >= end_sample {
-                if params.loop_mode && (voice.note_on || params.hold) {
-                    voice.position = start_sample;
+            voice.position >= end_sample
+        };
+        if hit_boundary {
+            if params.loop_mode && (voice.note_on || params.hold) {
+                voice.position = if params.reverse {
+                    end_sample - 1.0
                 } else {
-                    voice.playing = params.hold;
-                    return 0.0;
-                }
+                    start_sample
+                };
+            } else {
+                voice.playing = params.hold;
+                voice.playhead_visible = false;
+                return 0.0;
             }
         }
 
-        let idx_pos = voice.position as usize;
+        let idx_pos = voice.position.max(0.0) as usize;
         if idx_pos + 1 >= sample_data.len() {
+            voice.playhead_visible = false;
             return 0.0;
         }
-
         let frac = (voice.position - idx_pos as f64) as f32;
         let s0 = sample_data[idx_pos];
-        let s1 = sample_data[(idx_pos + 1).min(sample_data.len() - 1)];
-
+        let s1 = sample_data[idx_pos + 1];
         let output = s0 + frac * (s1 - s0);
 
         voice.position += step;
-        voice.playhead = ((voice.position - start_sample) / range).clamp(0.0, 1.0) as f32;
-
+        voice.playhead = (voice.position / len).clamp(0.0, 1.0) as f32;
+        voice.playhead_visible = true;
         output
     }
 
@@ -517,114 +695,6 @@ impl VoicePool {
 
         wet
     }
-
-    // fn process_granular(
-    //     &mut self,
-    //     idx: usize,
-    //     params: &SingleVoiceParams,
-    //     sample_data: &Arc<Vec<f32>>,
-    // ) -> f32 {
-    //     let voice = &mut self.voices[idx];
-
-    //     let len = sample_data.len() as f32;
-    //     let start_sample = (params.start * len) as f64;
-    //     let end_sample = (params.end * len) as f64;
-
-    //     let range = end_sample - start_sample;
-    //     if range <= 1.0 {
-    //         return 0.0;
-    //     }
-
-    //     let speed = params.speed.max(0.001) as f64;
-    //     let step = if params.reverse { -speed } else { speed };
-
-    //     // Check bounds and handle looping
-    //     if params.reverse {
-    //         if voice.position <= start_sample {
-    //             if params.loop_mode && (voice.note_on || params.hold) {
-    //                 voice.position = end_sample - 1.0;
-    //             } else {
-    //                 voice.playing = params.hold;
-    //                 return 0.0;
-    //             }
-    //         }
-    //     } else {
-    //         if voice.position >= end_sample {
-    //             if params.loop_mode && (voice.note_on || params.hold) {
-    //                 voice.position = start_sample;
-    //             } else {
-    //                 voice.playing = params.hold;
-    //                 return 0.0;
-    //             }
-    //         }
-    //     }
-
-    //     // Advance playhead
-    //     voice.position += step;
-    //     voice.playhead = ((voice.position - start_sample) / range).clamp(0.0, 1.0) as f32;
-
-    //     let grain_interval = (self.sample_rate / (params.grain_density * 100.0 + 1.0)).max(1.0);
-    //     voice.grain_counter += 1.0;
-
-    //     if voice.grain_counter > grain_interval && params.grain_density > 0.0 {
-    //         voice.grain_counter = 0.0;
-    //         let mut rng = rand::thread_rng();
-    //         let spray_amount = params.grain_spray * (range as f32) * 0.1;
-    //         let spray = (rng.gen::<f32>() - 0.5) * spray_amount * 2.0;
-    //         let grain_pos = (voice.position + spray as f64)
-    //             .max(start_sample)
-    //             .min(end_sample);
-
-    //         if voice.grains.len() < 16 {
-    //             voice.grains.push(Grain::new(
-    //                 grain_pos,
-    //                 params.grain_size,
-    //                 sample_data.clone(),
-    //                 params.grain_direction,
-    //             ));
-    //         }
-    //     }
-
-    //     let mut output = 0.0f32;
-    //     let pitch_shift = 2.0f32.powf(params.grain_pitch / 12.0);
-
-    //     voice.grains.retain_mut(|grain| {
-    //         grain.age += 1.0 / self.sample_rate;
-    //         if grain.age < grain.max_age {
-    //             let mut grain_output = grain.sample_at(grain.position);
-    //             grain_output *= grain.window();
-    //             output += grain_output * 0.5;
-
-    //             match grain.direction {
-    //                 0 => grain.position += pitch_shift as f64,
-    //                 1 => grain.position -= pitch_shift as f64,
-    //                 _ => {
-    //                     if grain.age < grain.max_age * 0.5 {
-    //                         grain.position += pitch_shift as f64;
-    //                     } else {
-    //                         grain.position -= pitch_shift as f64;
-    //                     }
-    //                 }
-    //             }
-    //             true
-    //         } else {
-    //             false
-    //         }
-    //     });
-
-    //     let feedback_amount = params.grain_feedback;
-    //     if feedback_amount > 0.0 {
-    //         let fb_delay = ((params.grain_feedback * 0.1) * self.sample_rate) as usize;
-    //         let fb_idx = (voice.feedback_index + voice.feedback_buffer.len()
-    //             - fb_delay.min(voice.feedback_buffer.len()))
-    //             % voice.feedback_buffer.len();
-    //         output += voice.feedback_buffer[fb_idx] * feedback_amount * 0.5;
-    //         voice.feedback_buffer[voice.feedback_index] = output;
-    //         voice.feedback_index = (voice.feedback_index + 1) % voice.feedback_buffer.len();
-    //     }
-
-    //     output
-    // }
 }
 
 pub fn load_sample_from_file(path: &std::path::Path) -> Result<SampleData, String> {
@@ -714,9 +784,10 @@ pub fn load_sample_from_file(path: &std::path::Path) -> Result<SampleData, Strin
         .unwrap_or("unknown")
         .to_string();
 
-    Ok(SampleData {
-        samples: Arc::new(all_samples),
-        sample_rate,
-        name,
-    })
+    // Ok(SampleData {
+    //     samples: Arc::new(all_samples),
+    //     sample_rate,
+    //     name,
+    // })
+    Ok(SampleData::new(all_samples, sample_rate, name))
 }
